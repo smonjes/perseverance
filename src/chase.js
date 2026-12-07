@@ -78,6 +78,19 @@ export class ChaseCamera {
     this.apply();
   }
 
+  // Viaje suave desde donde esté la cámara ahora hasta quedar detrás del rover.
+  // Usa el reloj real, así dura lo mismo aunque los cuadros vengan lentos.
+  beginTransition(durationMs = 1800) {
+    const from = this.camera.position.clone();
+    const direction = this.camera.getWorldDirection(new THREE.Vector3());
+    this.transition = {
+      start: performance.now(),
+      duration: durationMs,
+      fromPosition: from,
+      fromLook: from.clone().addScaledVector(direction, 20),
+    };
+  }
+
   update(dt, rover) {
     const idle = !this.isDragging() && performance.now() - this.lastInteraction > 2500;
     if (idle && Math.abs(rover.speed) > 0.3) {
@@ -86,8 +99,17 @@ export class ChaseCamera {
       this.yawOffset += delta * (1 - Math.exp(-dt * 0.8));
     }
     this.computeDesired(rover);
-    this.position.lerp(this.desired, 1 - Math.exp(-dt * 5));
-    this.look.lerp(this.lookDesired, 1 - Math.exp(-dt * 8));
+    if (this.transition) {
+      const { start, duration, fromPosition, fromLook } = this.transition;
+      const t = Math.min(1, (performance.now() - start) / duration);
+      const k = t * t * t * (t * (t * 6 - 15) + 10); // arranque y llegada suaves
+      this.position.lerpVectors(fromPosition, this.desired, k);
+      this.look.lerpVectors(fromLook, this.lookDesired, k);
+      if (t >= 1) this.transition = null;
+    } else {
+      this.position.lerp(this.desired, 1 - Math.exp(-dt * 5));
+      this.look.lerp(this.lookDesired, 1 - Math.exp(-dt * 8));
+    }
     this.apply();
   }
 }

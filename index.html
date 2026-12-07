@@ -6,11 +6,55 @@
     <link rel="icon" href="data:," />
     <title>Perseverance · Marte</title>
   </head>
-  <body>
+  <body data-screen="welcome">
+    <div id="intro">
+      <div class="intro-shade"></div>
+
+      <header class="intro-title">
+        <p class="intro-kicker">Simulación 3D</p>
+        <h1>Perseverance</h1>
+        <p class="intro-sub">El rover de la NASA explorando Marte</p>
+      </header>
+
+      <p class="intro-prompt">Presioná cualquier tecla para continuar</p>
+
+      <nav class="intro-menu" aria-label="Menú principal">
+        <div class="menu-row">
+          <span class="menu-label" id="map-label">Mapa</span>
+          <div id="map-picker" class="map-picker" tabindex="0" role="group" aria-labelledby="map-label">
+            <button class="map-arrow" type="button" data-dir="-1" tabindex="-1" aria-label="Mapa anterior">‹</button>
+            <div class="map-value" aria-live="polite">
+              <span id="map-number" class="map-number">Mapa 1</span>
+              <span id="map-name" class="map-name">Marte</span>
+              <span id="map-place" class="map-place">Cráter Jezero</span>
+            </div>
+            <button class="map-arrow" type="button" data-dir="1" tabindex="-1" aria-label="Mapa siguiente">›</button>
+          </div>
+        </div>
+
+        <div class="menu-row">
+          <label class="menu-label" for="volume">Volumen</label>
+          <div class="volume">
+            <svg class="volume-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path class="speaker" d="M4 9h4l5-4v14l-5-4H4z" />
+              <path class="mute" d="M16.5 9.5l5 5M21.5 9.5l-5 5" />
+            </svg>
+            <input id="volume" type="range" min="0" max="100" value="0" disabled aria-describedby="volume-note" />
+            <span id="volume-note" class="volume-note">Apagado</span>
+          </div>
+        </div>
+
+        <button id="start" class="menu-start" type="button">Iniciar simulación con rover</button>
+        <p id="start-status" class="start-status" aria-live="polite"></p>
+        <p class="menu-keys">↑ ↓ elegir · ← → cambiar mapa · Enter iniciar</p>
+      </nav>
+    </div>
+
     <div id="hud">
       <div class="hud-keys"><b>W A S D</b> manejar · <b>arrastrar</b> mirar alrededor · <b>rueda</b> acercar</div>
-      <div id="hud-status">Cargando el rover…</div>
+      <div id="hud-status"></div>
     </div>
+
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

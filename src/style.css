@@ -4,12 +4,303 @@ body {
   height: 100%;
   overflow: hidden;
   background: #2a160d;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
 
 canvas {
   display: block;
   touch-action: none;
+  opacity: 0;
+  transition: opacity 1.4s ease;
 }
+
+/* El paisaje aparece de a poco detrás del título, cuando ya se dibujó el primer cuadro. */
+canvas.ready {
+  opacity: 1;
+}
+
+/* ─────────────────────────── Bienvenida y menú ─────────────────────────── */
+
+#intro {
+  position: fixed;
+  inset: 0;
+  color: #fff3e4;
+  transition: opacity 0.9s ease, visibility 0.9s;
+}
+
+body[data-screen='simulation'] #intro {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* Sombreado para leer el texto sobre el cielo y las dunas. */
+.intro-shade {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 70% 55% at 50% 45%, rgba(24, 9, 3, 0.32), rgba(24, 9, 3, 0) 70%),
+    linear-gradient(to bottom, rgba(24, 9, 3, 0.5), rgba(24, 9, 3, 0) 35%, rgba(24, 9, 3, 0) 55%, rgba(24, 9, 3, 0.62));
+  transition: background-color 0.9s ease;
+}
+
+body[data-screen='menu'] .intro-shade {
+  background-color: rgba(24, 9, 3, 0.18);
+}
+
+.intro-title {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 27%;
+  text-align: center;
+  text-shadow: 0 2px 22px rgba(36, 12, 2, 0.6);
+  animation: rise 1.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.intro-kicker {
+  margin: 0 0 10px;
+  font-size: 12px;
+  letter-spacing: 0.55em;
+  text-transform: uppercase;
+  color: rgba(255, 224, 190, 0.82);
+}
+
+.intro-title h1 {
+  margin: 0;
+  /* El espaciado entre letras también va a la derecha: se compensa para que quede centrado. */
+  padding-left: 0.3em;
+  font-size: clamp(40px, 6vw, 92px);
+  font-weight: 200;
+  letter-spacing: 0.3em;
+  line-height: 1.05;
+  text-transform: uppercase;
+}
+
+.intro-sub {
+  margin: 14px 0 0;
+  font-size: clamp(14px, 1.3vw, 18px);
+  letter-spacing: 0.14em;
+  color: rgba(255, 236, 214, 0.9);
+}
+
+/* Debajo del subtítulo: así no compite con el rover, que espera abajo a la derecha. */
+.intro-prompt {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 54%;
+  margin: 0;
+  text-align: center;
+  font-size: 14px;
+  letter-spacing: 0.38em;
+  text-transform: uppercase;
+  text-shadow: 0 1px 10px rgba(36, 12, 2, 0.8);
+  animation: pulse 2.4s ease-in-out infinite;
+}
+
+body:not([data-screen='welcome']) .intro-prompt {
+  animation: none;
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+
+/* Menú: a la izquierda, para que el rover quede a la vista del otro lado. */
+.intro-menu {
+  position: absolute;
+  left: max(6vw, 24px);
+  top: 44%;
+  width: min(420px, 88vw);
+  box-sizing: border-box;
+  padding: 10px 24px 18px;
+  background: rgba(30, 13, 6, 0.5);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 214, 170, 0.18);
+  border-radius: 16px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  transform: translateY(16px);
+  visibility: hidden;
+  transition: opacity 0.6s ease, transform 0.6s cubic-bezier(0.2, 0.7, 0.2, 1), visibility 0.6s;
+}
+
+body[data-screen='menu'] .intro-menu {
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+}
+
+.menu-row {
+  display: grid;
+  grid-template-columns: 88px 1fr;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 0;
+  border-bottom: 1px solid rgba(255, 214, 170, 0.12);
+}
+
+.menu-label {
+  font-size: 11px;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: rgba(255, 220, 186, 0.72);
+}
+
+.map-picker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  outline: none;
+  transition: background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.map-picker:focus-visible {
+  background: rgba(255, 214, 170, 0.08);
+  box-shadow: 0 0 0 2px rgba(255, 240, 220, 0.85);
+}
+
+.map-arrow {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border: 1px solid rgba(255, 214, 170, 0.4);
+  border-radius: 50%;
+  background: transparent;
+  color: #ffe9d2;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.map-arrow:disabled {
+  opacity: 0.28;
+  cursor: default;
+}
+
+.map-value {
+  flex: 1;
+  display: grid;
+  text-align: center;
+}
+
+.map-number {
+  font-size: 11px;
+  letter-spacing: 0.25em;
+  text-transform: uppercase;
+  color: #eea96b;
+}
+
+.map-name {
+  font-size: 21px;
+  font-weight: 500;
+}
+
+.map-place {
+  font-size: 12px;
+  color: rgba(255, 228, 200, 0.72);
+}
+
+.volume {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 8px;
+  color: rgba(255, 228, 200, 0.55);
+}
+
+.volume-icon {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+
+.volume-icon .speaker {
+  fill: currentColor;
+}
+
+.volume-icon .mute {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+.volume input {
+  flex: 1;
+  min-width: 0;
+  accent-color: #eea96b;
+}
+
+.volume-note {
+  font-size: 12px;
+  letter-spacing: 0.08em;
+}
+
+.menu-start {
+  width: 100%;
+  margin-top: 20px;
+  padding: 15px 18px;
+  border: 0;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #f2b16f, #d27a3f);
+  color: #2a1208;
+  font: 600 15px/1.2 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  box-shadow: 0 10px 26px rgba(196, 98, 38, 0.38);
+  transition: filter 0.2s ease, transform 0.2s ease;
+}
+
+.menu-start:hover {
+  filter: brightness(1.07);
+  transform: translateY(-1px);
+}
+
+.menu-start:focus-visible {
+  outline: 2px solid #fff3e2;
+  outline-offset: 3px;
+}
+
+.start-status {
+  min-height: 16px;
+  margin: 10px 0 0;
+  text-align: center;
+  font-size: 12px;
+  color: rgba(255, 228, 200, 0.8);
+}
+
+.menu-keys {
+  margin: 4px 0 0;
+  text-align: center;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: rgba(255, 220, 186, 0.55);
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 0.5;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ─────────────────────────── Indicaciones de manejo ─────────────────────────── */
 
 #hud {
   position: fixed;
@@ -21,6 +312,12 @@ canvas {
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
   pointer-events: none;
   user-select: none;
+  opacity: 0;
+  transition: opacity 0.9s ease 0.6s;
+}
+
+body[data-screen='simulation'] #hud {
+  opacity: 1;
 }
 
 #hud b {

@@ -10,6 +10,14 @@ import { loadRover } from './rover.js';
 import { createTracks } from './tracks.js';
 import { ChaseCamera } from './chase.js';
 import { createInput } from './input.js';
+import { createMenu } from './menu.js';
+
+// ─────────────────── Bienvenida y menú: lo primero que aparece ───────────────────
+
+const menu = createMenu({ onStart: (map) => startSimulation(map) });
+
+// Deja que el navegador muestre la bienvenida antes de generar el paisaje (tarda alrededor de 1 s).
+await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
 
 // ─────────────────────────── Render y escena ───────────────────────────
 
@@ -22,7 +30,7 @@ renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap; // suavizado con shadow.radius
 renderer.shadowMap.autoUpdate = false; // se recalculan solo cuando algo se mueve
-document.body.appendChild(renderer.domElement);
+document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.3, 20000);
@@ -105,29 +113,39 @@ scene.add(tracks.group);
 const input = createInput();
 const chase = new ChaseCamera(camera, renderer.domElement);
 
-// Mientras carga el rover: la toma cinematográfica de la cresta, con una deriva muy lenta.
-function idleCamera(t) {
+// Detrás de la bienvenida y el menú: la toma de la cresta, con una deriva muy lenta que no se
+// acerca al rover (queda a 11-13 m, entero en cuadro). Mira un poco hacia abajo: deja el cielo
+// libre para el título y muestra al rover esperando.
+function introCamera(t) {
   const s = t * 0.045;
-  const x = spot.x + Math.sin(s) * 2.5;
-  const z = spot.z - (1 - Math.cos(s * 0.7)) * 4;
+  const x = spot.x + Math.sin(s) * 1.5;
+  const z = spot.z + 5 - (1 - Math.cos(s * 0.7));
   camera.position.set(x, Math.max(spot.h, terrainHeight(x, z)) + 2.2, z);
-  camera.rotation.set(THREE.MathUtils.degToRad(1), 0, 0, 'YXZ');
+  camera.rotation.set(THREE.MathUtils.degToRad(-3), 0, 0, 'YXZ');
   camera.updateMatrixWorld();
 }
 
 let rover = null;
+let mode = 'intro'; // 'intro': bienvenida y menú · 'drive': manejando el rover
 const STEP_MS = 1000 / 120; // la física corre a 120 pasos por segundo, sin importar los cuadros
 let simClock = 0;
+
+// Botón «Iniciar simulación con rover».
+function startSimulation(map) {
+  // Por ahora hay un solo mapa (Marte), que es la escena que ya está armada.
+  mode = 'drive';
+  input.setEnabled(true);
+  chase.beginTransition();
+  simClock = performance.now();
+  console.info(`[Perseverance] Simulación iniciada en el mapa ${map.number}: ${map.name} (${map.place}).`);
+}
 
 loadRover('/models/perseverance.glb', createEnvironmentMap(renderer))
   .then((loaded) => {
     rover = loaded;
     rover.place(START.x, START.z, START.heading, ground);
     scene.add(rover.object);
-    chase.snap(rover);
     focusShadows(rover.x, rover.z, rover.heading);
-    simClock = performance.now();
-    hudStatus.textContent = '';
 
     const { x, y, z } = rover.size;
     console.info(
@@ -140,9 +158,10 @@ loadRover('/models/perseverance.glb', createEnvironmentMap(renderer))
     );
     // Para usar después: las piezas-cámara quedan a mano desde la consola.
     window.__perseverance = { rover, tracks, cameras: rover.cameraParts };
+    menu.setReady();
   })
   .catch((error) => {
-    hudStatus.textContent = 'No se pudo cargar el rover';
+    menu.setStatus('No se pudo cargar el rover');
     console.error('[Perseverance] No se pudo cargar el rover:', error);
   });
 
@@ -159,6 +178,7 @@ window.addEventListener('resize', () => {
 const start = performance.now();
 let last = start;
 let readyFrames = 0;
+let firstFrame = true;
 
 renderer.setAnimationLoop(() => {
   const now = performance.now();
@@ -166,7 +186,7 @@ renderer.setAnimationLoop(() => {
   last = now;
   const t = (now - start) / 1000;
 
-  if (rover) {
+  if (mode === 'drive' && rover) {
     if (now - simClock > 2000) simClock = now - 2000; // si la pestaña estuvo en pausa
     let moved = false;
     while (simClock + STEP_MS <= now) {
@@ -181,7 +201,7 @@ renderer.setAnimationLoop(() => {
     if (moved) focusShadows(rover.x, rover.z, rover.heading);
     hudStatus.textContent = rover.atLimit ? 'Llegaste al borde de la zona explorable' : '';
   } else {
-    idleCamera(t);
+    introCamera(t);
   }
 
   sky.position.copy(camera.position);
@@ -190,5 +210,9 @@ renderer.setAnimationLoop(() => {
   post.update(t);
   post.composer.render();
 
+  if (firstFrame) {
+    renderer.domElement.classList.add('ready'); // el paisaje aparece detrás del título
+    firstFrame = false;
+  }
   if (rover && ++readyFrames === 3) window.__sceneReady = true;
 });

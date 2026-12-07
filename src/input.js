@@ -1,5 +1,6 @@
 // Teclado: WASD (o flechas). Cada pulsación guarda su instante, y la simulación la aplica en ese
 // momento exacto aunque los cuadros lleguen espaciados (en una PC lenta un toque corto no se pierde).
+// Empieza apagado: mientras está el menú, las teclas no mueven el rover.
 const BINDINGS = {
   forward: ['KeyW', 'ArrowUp'],
   back: ['KeyS', 'ArrowDown'],
@@ -12,14 +13,16 @@ export function createInput() {
   const queue = [];
   const down = new Set();
   const state = { forward: false, back: false, left: false, right: false };
+  let enabled = false;
 
   window.addEventListener('keydown', (e) => {
-    if (!CODES.has(e.code)) return;
+    if (!enabled || !CODES.has(e.code)) return;
     e.preventDefault();
-    if (!e.repeat) queue.push({ code: e.code, down: true, time: e.timeStamp });
+    // También las repeticiones: si la tecla ya venía apretada al habilitar el manejo, cuenta igual.
+    queue.push({ code: e.code, down: true, time: e.timeStamp });
   });
   window.addEventListener('keyup', (e) => {
-    if (CODES.has(e.code)) queue.push({ code: e.code, down: false, time: e.timeStamp });
+    if (enabled && CODES.has(e.code)) queue.push({ code: e.code, down: false, time: e.timeStamp });
   });
   window.addEventListener('blur', () => {
     queue.length = 0;
@@ -27,6 +30,11 @@ export function createInput() {
   });
 
   return {
+    setEnabled(value) {
+      enabled = value;
+      queue.length = 0;
+      down.clear();
+    },
     // Estado de las teclas en el instante `time` (ms, el mismo reloj que performance.now()).
     at(time) {
       while (queue.length > 0 && queue[0].time <= time) {

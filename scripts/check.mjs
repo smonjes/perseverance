@@ -1,8 +1,8 @@
 // npm run check
 // Abre la escena en Chrome invisible (el Chrome instalado, con un perfil temporal: no se descarga
-// ningún navegador), guarda capturas y lista los errores, avisos y mensajes de la consola.
-// Si la escena tiene el rover, lo maneja unos segundos con el teclado (W, A, D) y guarda una
-// segunda captura con las huellas. Termina con código 1 si hay errores.
+// ningún navegador), recorre la bienvenida y el menú, maneja el rover unos segundos con el
+// teclado (W, A, D) y guarda capturas de cada paso. Lista los errores, avisos y mensajes de la
+// consola. Termina con código 1 si hay errores.
 //
 // Usa el servidor de desarrollo si está corriendo (http://localhost:5173, o la URL en CHECK_URL);
 // si no, levanta uno temporal y lo cierra al terminar.
@@ -16,8 +16,14 @@ import { createServer } from 'vite';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEV_URL = process.env.CHECK_URL || 'http://localhost:5173/';
 const FALLBACK_PORT = 5199;
-const SHOT_START = path.join(ROOT, 'screenshots', 'check-inicio.png');
-const SHOT_FINAL = path.join(ROOT, 'screenshots', 'check.png');
+const SHOTS_DIR = path.join(ROOT, 'screenshots');
+const SHOT = {
+  welcome: path.join(SHOTS_DIR, 'check-bienvenida.png'),
+  menu: path.join(SHOTS_DIR, 'check-menu.png'),
+  start: path.join(SHOTS_DIR, 'check-inicio.png'),
+  final: path.join(SHOTS_DIR, 'check.png'),
+};
+const START_LABEL = 'Iniciar simulación con rover';
 const VIEWPORT = { width: 1600, height: 900 };
 const READY_TIMEOUT_MS = 90_000;
 const SETTLE_MS = 1500;
@@ -58,6 +64,35 @@ function printList(title, items) {
   for (const item of items) console.log(`  - ${item.replace(/\n/g, '\n    ')}`);
 }
 
+const screenOf = (page) => page.evaluate(() => document.body.dataset.screen);
+
+// Bienvenida → una tecla → menú → «Iniciar simulación con rover», como lo haría una persona.
+async function walkMenu(page) {
+  await page.screenshot({ path: SHOT.welcome });
+  await page.keyboard.press('Space');
+  await page.waitForSelector('body[data-screen="menu"]', { timeout: 10_000 });
+  // Espera a que el panel termine de aparecer (con renderizado por software cada cuadro tarda).
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.intro-menu')).opacity === '1', null, {
+    timeout: 20_000,
+  });
+  await page.waitForTimeout(500);
+  const menu = await page.evaluate(() => {
+    const text = (id) => document.getElementById(id)?.textContent.trim();
+    const volume = document.getElementById('volume');
+    return {
+      map: [text('map-number'), text('map-name'), text('map-place')].join(' · '),
+      volume: volume ? `${volume.value} (${volume.disabled ? 'apagado' : 'activo'})` : 'no está',
+      button: text('start'),
+    };
+  });
+  await page.screenshot({ path: SHOT.menu });
+  await page.getByRole('button', { name: START_LABEL }).click();
+  await page.waitForSelector('body[data-screen="simulation"]', { timeout: 30_000 });
+  await page.waitForTimeout(2600); // la cámara viaja hasta quedar detrás del rover
+  await page.screenshot({ path: SHOT.start });
+  return menu;
+}
+
 // Maneja el rover en S (adelante, izquierda, derecha, adelante) y mide cuánto avanzó.
 async function driveRover(page) {
   const read = () =>
@@ -93,8 +128,10 @@ async function main() {
   const errors = [];
   const warnings = [];
   const messages = [];
+  const shots = [];
   let browser = null;
   let readySeconds = null;
+  let menu = null;
   let drive = null;
 
   try {
@@ -123,7 +160,17 @@ async function main() {
       errors.push(`excepción: ${err.message}${frame ? `  (${frame.replace(url, '/')})` : ''}`);
     });
     page.on('requestfailed', (req) => {
-      errors.push(`petición fallida: ${req.url()} (${req.failure()?.errorText ?? 'sin detalle'})`);
+      const reason = req.failure()?.errorText ?? 'sin detalle';
+      if (req.url().includes('/node_modules/.vite/') && reason === 'net::ERR_ABORTED') {
+        // No es un error de la escena: a veces pasa en la primera carga después de editar archivos.
+        warnings.push(`el servidor de Vite canceló la carga de una dependencia: ${req.url().split('/').pop()}`);
+      } else {
+        errors.push(`petición fallida: ${req.url()} (${reason})`);
+      }
+    });
+    let navigations = 0;
+    page.on('framenavigated', (frame) => {
+      if (frame === page.mainFrame() && ++navigations > 1) warnings.push('la página se recargó durante la prueba');
     });
 
     const start = Date.now();
@@ -135,15 +182,31 @@ async function main() {
       errors.push(`la escena no marcó window.__sceneReady en ${READY_TIMEOUT_MS / 1000} s`);
     }
     await page.waitForTimeout(SETTLE_MS);
-    await mkdir(path.dirname(SHOT_FINAL), { recursive: true });
-    await page.screenshot({ path: SHOT_START });
+    await mkdir(SHOTS_DIR, { recursive: true });
 
-    if (await page.evaluate(() => Boolean(window.__perseverance?.rover))) {
+    if ((await screenOf(page)) === 'welcome') {
+      try {
+        menu = await walkMenu(page);
+        shots.push(SHOT.welcome, SHOT.menu, SHOT.start);
+        if (menu.button !== START_LABEL) errors.push(`el botón dice «${menu.button}» y no «${START_LABEL}»`);
+      } catch (err) {
+        errors.push(`bienvenida y menú: ${err.message.split('\n')[0]}`);
+      }
+    } else {
+      await page.screenshot({ path: SHOT.start });
+      shots.push(SHOT.start);
+    }
+
+    const canDrive = await page.evaluate(
+      () => Boolean(window.__perseverance?.rover) && document.body.dataset.screen !== 'welcome' && document.body.dataset.screen !== 'menu',
+    );
+    if (canDrive) {
       drive = await driveRover(page);
       if (drive.distance < 1) errors.push(`el rover no se movió con el teclado (${drive.distance.toFixed(2)} m)`);
       if (drive.points === 0) errors.push('el rover no dejó huellas');
     }
-    await page.screenshot({ path: SHOT_FINAL });
+    await page.screenshot({ path: SHOT.final });
+    shots.push(SHOT.final);
   } finally {
     await browser?.close();
     await server?.close();
@@ -152,7 +215,8 @@ async function main() {
   console.log('\nPerseverance · npm run check');
   console.log(`  URL       ${url}`);
   console.log(`  Escena    ${readySeconds === null ? 'no llegó a estar lista' : `lista en ${readySeconds.toFixed(1)} s`}`);
-  console.log(`  Capturas  ${path.relative(ROOT, SHOT_START)} (inicio) · ${path.relative(ROOT, SHOT_FINAL)} (final)`);
+  console.log(`  Capturas  ${shots.map((s) => path.relative(ROOT, s)).join(' · ')}`);
+  if (menu) console.log(`  Menú      ${menu.map} · volumen ${menu.volume} · botón «${menu.button}»`);
   if (drive) {
     console.log(`  Rover     con W, A y D recorrió ${drive.distance.toFixed(1)} m y dejó ${drive.points} puntos de huella`);
   }
