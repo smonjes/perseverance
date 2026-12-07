@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { CORE_HALF } from './terrain.js';
 
 // Medidas del modelo oficial (en metros, igual que el rover real): ruedas a ±1,15 m del eje,
 // delanteras a +1,10 m, centrales a -0,03 m y traseras a -1,17 m. El frente mira hacia +Z.
@@ -17,7 +16,6 @@ const ACCEL = 1.6;
 const BRAKE = 4;
 const DRAG = 1.5;
 const TURN_RATE = THREE.MathUtils.degToRad(40);
-const LIMIT = CORE_HALF - 10; // borde de la zona transitable
 const BODY_RADIUS = 1.35; // dos círculos cubren el chasis para chocar con rocas grandes
 const BODY_OFFSETS = [0.75, -0.75];
 
@@ -91,7 +89,9 @@ class Rover {
     this.object = new THREE.Group();
     this.object.name = 'Perseverance';
     this.object.add(model);
+    this.model = model;
     this.cameraParts = cameraParts;
+    this.limit = 118; // borde de la zona transitable (lo ajusta cada mapa)
     this.size = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3());
 
     this.x = 0;
@@ -103,6 +103,18 @@ class Rover {
     this.roll = 0;
     this.moving = false;
     this.atLimit = false;
+  }
+
+  // Reflejos del metal según el cielo y el suelo de cada mapa.
+  setEnvironment(envMap) {
+    this.model.traverse((obj) => {
+      if (!obj.isMesh) return;
+      for (const material of Array.isArray(obj.material) ? obj.material : [obj.material]) {
+        if (!('envMap' in material)) continue;
+        material.envMap = envMap;
+        material.needsUpdate = true;
+      }
+    });
   }
 
   // Punto del mundo a partir de coordenadas del rover (lx hacia su izquierda, lz hacia adelante).
@@ -175,10 +187,10 @@ class Rover {
     }
 
     // Borde de la zona transitable.
-    this.atLimit = Math.abs(this.x) > LIMIT || Math.abs(this.z) > LIMIT;
+    this.atLimit = Math.abs(this.x) > this.limit || Math.abs(this.z) > this.limit;
     if (this.atLimit) {
-      this.x = THREE.MathUtils.clamp(this.x, -LIMIT, LIMIT);
-      this.z = THREE.MathUtils.clamp(this.z, -LIMIT, LIMIT);
+      this.x = THREE.MathUtils.clamp(this.x, -this.limit, this.limit);
+      this.z = THREE.MathUtils.clamp(this.z, -this.limit, this.limit);
       this.speed = 0;
     }
 

@@ -54,9 +54,11 @@ const GradeShader = {
 export function createPost(renderer, scene, camera) {
   const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
   const composer = new EffectComposer(renderer, target);
-  composer.addPass(new RenderPass(scene, camera));
-  // Umbral por encima de la bruma más clara: solo florece el sol; radio corto para que el disco se lea.
-  composer.addPass(new UnrealBloomPass(new THREE.Vector2(1, 1), 0.22, 0.35, 1.1));
+  const renderPass = new RenderPass(scene, camera);
+  composer.addPass(renderPass);
+  // Cada mapa ajusta el resplandor (en Marte, solo florece el sol: el disco se sigue leyendo).
+  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.22, 0.35, 1.1);
+  composer.addPass(bloom);
   composer.addPass(new OutputPass());
   const grade = new ShaderPass(GradeShader);
   composer.addPass(grade);
@@ -72,6 +74,15 @@ export function createPost(renderer, scene, camera) {
     resize,
     update(time) {
       grade.uniforms.uTime.value = time;
+    },
+    // Cambio de mapa: otra escena y otro resplandor.
+    setScene(nextScene) {
+      renderPass.scene = nextScene;
+    },
+    setBloom({ strength, radius, threshold }) {
+      bloom.strength = strength;
+      bloom.radius = radius;
+      bloom.threshold = threshold;
     },
   };
 }

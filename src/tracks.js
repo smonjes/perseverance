@@ -1,14 +1,13 @@
 import * as THREE from 'three';
-import { terrainHeight, terrainNormal, surfaceColor, detailGLSL } from './terrain.js';
-import { patchAtmosphere } from './atmosphere.js';
+import { groundDetailGLSL } from './ground.js';
 import { WHEEL_X, MIDDLE_WHEEL_Z } from './rover.js';
 
 const CAPACITY = 6000; // secciones por huella (~1 km); al llenarse se descarta la mitad más vieja
 const SPACING = 0.18; // m entre secciones
-const HALF_WIDTH = 0.3; // la rueda mide ~0,4 m; el resto es la arena que levanta a los costados
+const HALF_WIDTH = 0.3; // la rueda mide ~0,4 m; el resto es el suelo que levanta a los costados
 const LIFT = 0.025; // apenas sobre el suelo, para que no parpadee
 
-// Forma de la huella: surco con grousers en chevrón y bordes de arena levantada.
+// Forma de la huella: surco con grousers en chevrón y bordes de suelo levantado.
 // vTrack.x: posición a lo ancho (-1..1); vTrack.y: metros recorridos.
 const trackGLSL = /* glsl */ `
   varying vec2 vTrack;
@@ -22,9 +21,9 @@ const trackGLSL = /* glsl */ `
     float fade = 1.0 - smoothstep( 0.2, 0.5, fwidth( phase ) ); // se apaga de lejos
     return smoothstep( 0.25, 0.45, abs( fract( phase ) - 0.5 ) ) * fade;
   }
-  // Relieve en metros.
+  // Relieve en metros (TRACK_RELIEF lo ajusta cada mapa: con sol rasante y sin aire, el contraste sube).
   float trackHeight( vec2 t ) {
-    return trackGroove( t ) * ( -0.03 + 0.015 * trackRib( t ) ) + 0.015 * trackBerm( t );
+    return TRACK_RELIEF * ( trackGroove( t ) * ( -0.03 + 0.015 * trackRib( t ) ) + 0.015 * trackBerm( t ) );
   }
   // Normal perturbada por un relieve (Mikkelsen), en unidades reales.
   vec3 perturbTrackNormal( vec3 surfPos, vec3 surfNorm, vec2 dHdxy, float faceDir ) {
@@ -39,7 +38,8 @@ const trackGLSL = /* glsl */ `
 `;
 
 class Ribbon {
-  constructor(material) {
+  constructor(material, ground) {
+    this.ground = ground;
     const geometry = new THREE.BufferGeometry();
     const make = (size) => new THREE.BufferAttribute(new Float32Array(CAPACITY * 2 * size), size).setUsage(THREE.DynamicDrawUsage);
     this.attributes = { position: make(3), normal: make(3), color: make(3), aTrack: make(2) };
@@ -95,6 +95,7 @@ class Ribbon {
     if (this.count >= CAPACITY) this.dropOldestHalf();
     const i = this.count++;
     const { position, normal, color, aTrack } = this.attributes;
+    const { height, normal: normalAt, color: colorAt } = this.ground;
     // Derecha según el sentido de avance: los triángulos siempre miran hacia arriba.
     const rightX = -dirZ;
     const rightZ = dirX;
@@ -103,10 +104,10 @@ class Ribbon {
       const px = x + rightX * HALF_WIDTH * u;
       const pz = z + rightZ * HALF_WIDTH * u;
       const v = 2 * i + side;
-      position.setXYZ(v, px, terrainHeight(px, pz) + LIFT, pz);
-      surfaceColor(px, pz, this.color); // usa los datos de la última llamada a terrainHeight
+      position.setXYZ(v, px, height(px, pz) + LIFT, pz);
+      colorAt(px, pz, this.color); // usa los datos de la última llamada a height
       color.setXYZ(v, this.color.r, this.color.g, this.color.b);
-      terrainNormal(px, pz, this.normal);
+      normalAt(px, pz, this.normal);
       normal.setXYZ(v, this.normal.x, this.normal.y, this.normal.z);
       aTrack.setXY(v, u, this.distance);
     }
@@ -141,7 +142,9 @@ class Ribbon {
 }
 
 // Huellas de las ruedas izquierdas y derechas (las tres de cada lado pisan la misma línea).
-export function createTracks() {
+// `height`, `normal` y `color` describen el suelo del mapa; `patchMaterial` agrega lo propio del
+// mapa al material (en Marte, la bruma); `relief` escala el relieve de la huella.
+export function createTracks({ name, height, normal, color, patchMaterial = null, relief = 1 }) {
   const material = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 1,
@@ -153,20 +156,26 @@ export function createTracks() {
     polygonOffsetUnits: -4,
   });
   material.onBeforeCompile = (shader) => {
-    patchAtmosphere(shader);
+    patchMaterial?.(shader);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 aTrack;\nvarying vec2 vTrack;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTrack = aTrack;');
+      .replace('#include <common>', '#include <common>\nattribute vec2 aTrack;\nvarying vec2 vTrack;\nvarying vec3 vTrackWorld;')
+      .replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvTrack = aTrack;\nvTrackWorld = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;',
+      );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${detailGLSL}\n${trackGLSL}`)
+      .replace(
+        '#include <common>',
+        `#include <common>\n#define TRACK_RELIEF ${relief.toFixed(3)}\nvarying vec3 vTrackWorld;\n${groundDetailGLSL}\n${trackGLSL}`,
+      )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
         {
           float groove = trackGroove( vTrack );
           float rib = trackRib( vTrack );
-          // La rueda remueve el polvo de la superficie y deja ver arena más oscura.
-          diffuseColor.rgb *= sandDetail( vAtmoWorldPos ) * mix( 1.0, 0.8 + 0.07 * rib, groove ) * ( 1.0 + 0.05 * trackBerm( vTrack ) );
+          // La rueda remueve la capa de polvo de la superficie y deja ver suelo más oscuro.
+          diffuseColor.rgb *= sandDetail( vTrackWorld ) * mix( 1.0, 0.8 + 0.07 * rib, groove ) * ( 1.0 + 0.05 * trackBerm( vTrack ) );
           diffuseColor.a *= 1.0 - smoothstep( 0.86, 1.0, abs( vTrack.x ) );
         }`,
       )
@@ -179,9 +188,13 @@ export function createTracks() {
         }`,
       );
   };
+  // Mismo código de onBeforeCompile en todos los mapas, pero distinto resultado: three.js no
+  // debe reutilizar el shader de un mapa en otro.
+  material.customProgramCacheKey = () => `huellas-${name}`;
 
-  const left = new Ribbon(material);
-  const right = new Ribbon(material);
+  const ground = { height, normal, color };
+  const left = new Ribbon(material, ground);
+  const right = new Ribbon(material, ground);
   const group = new THREE.Group();
   group.add(left.mesh, right.mesh);
   const point = { x: 0, z: 0 };

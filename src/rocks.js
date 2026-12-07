@@ -1,15 +1,11 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { perlin, rng, randomUnit, smoothstep, lin } from './utils.js';
-import { patchAtmosphere } from './atmosphere.js';
-import { terrainHeight, sample, CORE_HALF } from './terrain.js';
-
-// Desde este tamaño (m) una roca frena al rover; las más chicas las trepa con la suspensión.
-const SOLID_SIZE = 0.45;
 
 // Piedra angulosa: esfera deformada con ruido y "cortada" por planos al azar.
-// El color por vértice oscurece la base (oclusión) y tiñe de polvo las caras de arriba.
-function makeRockGeometry(rand, detail) {
+// El color por vértice oscurece la base (oclusión) y tiñe de polvo las caras de arriba
+// (`dustTint`: cuánto sube cada canal R, G, B donde se junta el polvo).
+function makeRockGeometry(rand, detail, dustTint) {
   let geo = new THREE.IcosahedronGeometry(1, detail);
   geo.deleteAttribute('normal');
   geo.deleteAttribute('uv');
@@ -42,9 +38,9 @@ function makeRockGeometry(rand, detail) {
   for (let i = 0; i < pos.count; i++) {
     const ao = 0.5 + 0.5 * smoothstep(-0.75, 0.45, pos.getY(i));
     const dust = 0.6 * smoothstep(0.25, 0.9, nor.getY(i));
-    colors[i * 3] = ao * (1 + 0.6 * dust);
-    colors[i * 3 + 1] = ao * (1 + 0.28 * dust);
-    colors[i * 3 + 2] = ao * (1 - 0.05 * dust);
+    colors[i * 3] = ao * (1 + dustTint[0] * dust);
+    colors[i * 3 + 1] = ao * (1 + dustTint[1] * dust);
+    colors[i * 3 + 2] = ao * (1 + dustTint[2] * dust);
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   return geo;
@@ -106,62 +102,61 @@ class RockField {
   }
 }
 
-// `clearings`: zonas libres de rocas ({ x, z, r }), por ejemplo donde arranca el rover.
-export function createRocks(spot, clearings = []) {
-  const rand = rng(7);
+// Desde este tamaño (m) una roca frena al rover; las más chicas las trepa con la suspensión.
+const SOLID_SIZE = 0.45;
+
+// Rocas de un mapa, repartidas alrededor de `center` hasta `radius` metros.
+// - height(x, z): altura del terreno (se llama antes de probability, que puede usar sus datos).
+// - probability(x, z, r): probabilidad de que una roca quede en ese punto.
+// - size(rand, r): tamaño de cada roca. extras(rand, add): rocas puestas a mano.
+// - clearings: zonas libres ({ x, z, r }), por ejemplo donde arranca el rover.
+export function createRocks({
+  seed,
+  center,
+  count = 2600,
+  radius = 430,
+  maxTries = 140000,
+  height,
+  probability,
+  size,
+  extras = null,
+  clearings = [],
+  palette,
+  dustTint,
+  patchMaterial = null,
+  flatShading = false, // caras planas: roca más angulosa (la Luna, con su luz dura)
+  coreHalf,
+}) {
+  const rand = rng(seed);
   // Tres niveles de detalle: las grandes con más polígonos, las lejanas con menos.
   const lods = {
-    high: Array.from({ length: 6 }, () => makeRockGeometry(rand, 3)),
-    mid: Array.from({ length: 6 }, () => makeRockGeometry(rand, 2)),
-    low: Array.from({ length: 6 }, () => makeRockGeometry(rand, 1)),
+    high: Array.from({ length: 6 }, () => makeRockGeometry(rand, 3, dustTint)),
+    mid: Array.from({ length: 6 }, () => makeRockGeometry(rand, 2, dustTint)),
+    low: Array.from({ length: 6 }, () => makeRockGeometry(rand, 1, dustTint)),
   };
 
   const rocks = [];
   const free = (x, z) => clearings.every((c) => Math.hypot(x - c.x, z - c.z) > c.r);
-  const add = (x, z, size) => {
-    if (free(x, z)) rocks.push({ x, z, size });
+  const add = (x, z, rockSize) => {
+    if (free(x, z)) rocks.push({ x, z, size: rockSize });
   };
 
-  // Dispersión alrededor: sobre todo en la llanura rocosa y en los valles entre dunas; casi nada en
-  // las laderas. Las lejanas son algo más grandes para que se sigan leyendo a la distancia.
-  for (let tries = 0, placed = 0; placed < 2600 && tries < 140000; tries++) {
-    const r = 5 + Math.pow(rand(), 1.25) * 430;
+  for (let tries = 0, placed = 0; placed < count && tries < maxTries; tries++) {
+    const r = 5 + Math.pow(rand(), 1.25) * radius;
     const a = rand() * Math.PI * 2;
-    const x = spot.x + Math.sin(a) * r;
-    const z = spot.z - Math.cos(a) * r;
-    terrainHeight(x, z);
-    const rocky = 1 - sample.mask + sample.mask * 0.5 * (1 - smoothstep(0.05, 0.35, sample.dune));
-    if (rand() > 0.012 + 0.988 * rocky) continue;
-    const big = rand() < 0.02;
-    const size = (big ? 0.9 + rand() * 1.4 : 0.08 + Math.pow(rand(), 3) * 0.7) * (1 + smoothstep(80, 400, r));
-    add(x, z, size);
+    const x = center.x + Math.sin(a) * r;
+    const z = center.z - Math.cos(a) * r;
+    height(x, z);
+    if (rand() > probability(x, z, r)) continue;
+    add(x, z, size(rand, r));
     placed++;
   }
+  extras?.(rand, add);
 
-  // Afloramiento sobre la ladera iluminada: rocas que asoman de la arena y proyectan sombras
-  // largas y suaves sobre ella (el sol bajo las estira hacia la cámara).
-  const OUTCROP = { dx: 4, dz: -48, spread: 8 };
-  for (let n = 0; n < 46; n++) {
-    const a = rand() * Math.PI * 2;
-    const rr = OUTCROP.spread * Math.sqrt(rand());
-    const size = n < 3 ? 1.3 + rand() * 0.9 : 0.12 + Math.pow(rand(), 2.2) * 0.9;
-    add(spot.x + OUTCROP.dx + Math.cos(a) * rr * 1.4, spot.z + OUTCROP.dz + Math.sin(a) * rr, size);
-  }
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, flatShading });
+  if (patchMaterial) material.onBeforeCompile = patchMaterial;
 
-  // Rocas protagonistas en primer plano, también sobre la ladera iluminada.
-  for (const [dx, dz, size] of [
-    [6, -20, 0.8],
-    [9.5, -27, 0.5],
-    [3.5, -33, 0.35],
-  ]) {
-    add(spot.x + dx, spot.z + dz, size);
-  }
-
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0 });
-  material.onBeforeCompile = patchAtmosphere;
-
-  // Basalto oscuro con polvo rojizo: tonos variados para que no se vean todas iguales.
-  const palette = [0x7a4c36, 0x8a5a40, 0x6a4230, 0x96644a, 0x7f5139, 0x5f4034].map(lin);
+  const colors = palette.map(lin);
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const e = new THREE.Euler();
@@ -173,7 +168,7 @@ export function createRocks(spot, clearings = []) {
   // Agrupa por geometría para dibujarlas con InstancedMesh.
   const buckets = new Map();
   rocks.forEach((rock, i) => {
-    const inCore = Math.max(Math.abs(rock.x), Math.abs(rock.z)) < CORE_HALF + 10;
+    const inCore = Math.max(Math.abs(rock.x), Math.abs(rock.z)) < coreHalf + 10;
     const lod = rock.size >= 0.5 ? 'high' : inCore ? 'mid' : 'low';
     const key = `${lod}:${i % 6}`;
     if (!buckets.has(key)) buckets.set(key, { geometry: lods[lod][i % 6], list: [] });
@@ -187,10 +182,10 @@ export function createRocks(spot, clearings = []) {
       e.set((rand() - 0.5) * 0.5, rand() * Math.PI * 2, (rand() - 0.5) * 0.5);
       q.setFromEuler(e);
       sc.set(rock.size * (0.8 + rand() * 0.5), rock.size * (0.55 + rand() * 0.4), rock.size * (0.8 + rand() * 0.5));
-      p.set(rock.x, terrainHeight(rock.x, rock.z) - rock.size * 0.25, rock.z);
+      p.set(rock.x, height(rock.x, rock.z) - rock.size * 0.25, rock.z);
       m.compose(p, q, sc);
       mesh.setMatrixAt(i, m);
-      col.copy(palette[Math.floor(rand() * palette.length)]).multiplyScalar(0.85 + rand() * 0.3);
+      col.copy(colors[Math.floor(rand() * colors.length)]).multiplyScalar(0.85 + rand() * 0.3);
       mesh.setColorAt(i, col);
       field.add({
         x: rock.x,

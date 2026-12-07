@@ -19,10 +19,12 @@ const FALLBACK_PORT = 5199;
 const SHOTS_DIR = path.join(ROOT, 'screenshots');
 const SHOT = {
   welcome: path.join(SHOTS_DIR, 'check-bienvenida.png'),
-  menu: path.join(SHOTS_DIR, 'check-menu.png'),
+  menu: (mapId) => path.join(SHOTS_DIR, `check-menu-${mapId}.png`),
   start: path.join(SHOTS_DIR, 'check-inicio.png'),
   final: path.join(SHOTS_DIR, 'check.png'),
 };
+// Mapa en el que se maneja (número del menú). Por defecto, el último: el más nuevo.
+const DRIVE_MAP = Number(process.env.CHECK_MAP) || null;
 const START_LABEL = 'Iniciar simulación con rover';
 const VIEWPORT = { width: 1600, height: 900 };
 const READY_TIMEOUT_MS = 90_000;
@@ -66,31 +68,58 @@ function printList(title, items) {
 
 const screenOf = (page) => page.evaluate(() => document.body.dataset.screen);
 
-// Bienvenida → una tecla → menú → «Iniciar simulación con rover», como lo haría una persona.
-async function walkMenu(page) {
+// Mapa elegido en el menú (lo que muestra el selector) y espera a que el fondo ya lo muestre.
+async function currentMap(page) {
+  const map = await page.evaluate(() => {
+    const text = (id) => document.getElementById(id)?.textContent.trim();
+    return {
+      id: document.getElementById('map-picker').dataset.map,
+      label: [text('map-number'), text('map-name'), text('map-place')].join(' · '),
+    };
+  });
+  await page.waitForSelector(`body[data-map="${map.id}"]`, { timeout: 90_000 });
+  return map;
+}
+
+// Bienvenida → una tecla → menú (recorre todos los mapas con →) → «Iniciar simulación con rover».
+async function walkMenu(page, shots) {
   await page.screenshot({ path: SHOT.welcome });
+  shots.push(SHOT.welcome);
   await page.keyboard.press('Space');
   await page.waitForSelector('body[data-screen="menu"]', { timeout: 10_000 });
   // Espera a que el panel termine de aparecer (con renderizado por software cada cuadro tarda).
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.intro-menu')).opacity === '1', null, {
     timeout: 20_000,
   });
-  await page.waitForTimeout(500);
-  const menu = await page.evaluate(() => {
-    const text = (id) => document.getElementById(id)?.textContent.trim();
+
+  const count = Number(await page.getAttribute('#map-picker', 'data-count')) || 1;
+  const maps = [];
+  for (let i = 0; i < count; i++) {
+    if (i > 0) await page.keyboard.press('ArrowRight');
+    const map = await currentMap(page);
+    await page.waitForTimeout(1200); // que el fondo termine de asentarse
+    await page.screenshot({ path: SHOT.menu(map.id) });
+    shots.push(SHOT.menu(map.id));
+    maps.push(map);
+  }
+  // Quedó elegido el último; si se pidió otro, se avanza hasta él.
+  const target = Math.min(DRIVE_MAP ?? count, count);
+  for (let i = 0; i < target % count; i++) await page.keyboard.press('ArrowRight');
+  const chosen = await currentMap(page);
+
+  const details = await page.evaluate(() => {
     const volume = document.getElementById('volume');
     return {
-      map: [text('map-number'), text('map-name'), text('map-place')].join(' · '),
       volume: volume ? `${volume.value} (${volume.disabled ? 'apagado' : 'activo'})` : 'no está',
-      button: text('start'),
+      button: document.getElementById('start')?.textContent.trim(),
     };
   });
-  await page.screenshot({ path: SHOT.menu });
   await page.getByRole('button', { name: START_LABEL }).click();
   await page.waitForSelector('body[data-screen="simulation"]', { timeout: 30_000 });
   await page.waitForTimeout(2600); // la cámara viaja hasta quedar detrás del rover
   await page.screenshot({ path: SHOT.start });
-  return menu;
+  shots.push(SHOT.start);
+  return { maps, chosen, ...details };
 }
 
 // Maneja el rover en S (adelante, izquierda, derecha, adelante) y mide cuánto avanzó.
@@ -186,8 +215,7 @@ async function main() {
 
     if ((await screenOf(page)) === 'welcome') {
       try {
-        menu = await walkMenu(page);
-        shots.push(SHOT.welcome, SHOT.menu, SHOT.start);
+        menu = await walkMenu(page, shots);
         if (menu.button !== START_LABEL) errors.push(`el botón dice «${menu.button}» y no «${START_LABEL}»`);
       } catch (err) {
         errors.push(`bienvenida y menú: ${err.message.split('\n')[0]}`);
@@ -216,7 +244,11 @@ async function main() {
   console.log(`  URL       ${url}`);
   console.log(`  Escena    ${readySeconds === null ? 'no llegó a estar lista' : `lista en ${readySeconds.toFixed(1)} s`}`);
   console.log(`  Capturas  ${shots.map((s) => path.relative(ROOT, s)).join(' · ')}`);
-  if (menu) console.log(`  Menú      ${menu.map} · volumen ${menu.volume} · botón «${menu.button}»`);
+  if (menu) {
+    console.log(`  Menú      ${menu.maps.length} mapa(s): ${menu.maps.map((m) => m.label).join(' | ')}`);
+    console.log(`            volumen ${menu.volume} · botón «${menu.button}»`);
+    console.log(`  Manejo en ${menu.chosen.label}`);
+  }
   if (drive) {
     console.log(`  Rover     con W, A y D recorrió ${drive.distance.toFixed(1)} m y dejó ${drive.points} puntos de huella`);
   }

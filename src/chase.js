@@ -1,11 +1,12 @@
 import * as THREE from 'three';
-import { terrainHeight } from './terrain.js';
 
 const DEFAULT_YAW = -0.12; // apenas a la izquierda de la estela del rover
 const DEFAULT_ELEVATION = 0.175; // ~10° por encima del rover
+const DEFAULT_FOV = 45;
 
 // Cámara que sigue al rover desde atrás. Arrastrar con el mouse la hace girar alrededor;
 // la rueda acerca y aleja. Al manejar, vuelve sola detrás del rover.
+// `floor(x, z)` es la altura del suelo del mapa: la cámara nunca baja de ahí.
 export class ChaseCamera {
   constructor(camera, dom) {
     this.camera = camera;
@@ -63,23 +64,23 @@ export class ChaseCamera {
     this.lookDesired.set(rover.x - Math.sin(yaw) * 4, rover.y + 2.4, rover.z - Math.cos(yaw) * 4);
   }
 
-  apply() {
-    const floor = terrainHeight(this.position.x, this.position.z) + 0.7;
-    if (this.position.y < floor) this.position.y = floor;
+  apply(floor) {
+    const minimum = floor(this.position.x, this.position.z) + 0.7;
+    if (this.position.y < minimum) this.position.y = minimum;
     this.camera.position.copy(this.position);
     this.camera.lookAt(this.look);
     this.camera.updateMatrixWorld();
   }
 
-  snap(rover) {
+  snap(rover, floor) {
     this.computeDesired(rover);
     this.position.copy(this.desired);
     this.look.copy(this.lookDesired);
-    this.apply();
+    this.apply(floor);
   }
 
-  // Viaje suave desde donde esté la cámara ahora hasta quedar detrás del rover.
-  // Usa el reloj real, así dura lo mismo aunque los cuadros vengan lentos.
+  // Viaje suave desde donde esté la cámara ahora hasta quedar detrás del rover (también lleva el
+  // campo de visión al normal). Usa el reloj real, así dura lo mismo aunque los cuadros vengan lentos.
   beginTransition(durationMs = 1800) {
     const from = this.camera.position.clone();
     const direction = this.camera.getWorldDirection(new THREE.Vector3());
@@ -88,10 +89,11 @@ export class ChaseCamera {
       duration: durationMs,
       fromPosition: from,
       fromLook: from.clone().addScaledVector(direction, 20),
+      fromFov: this.camera.fov,
     };
   }
 
-  update(dt, rover) {
+  update(dt, rover, floor) {
     const idle = !this.isDragging() && performance.now() - this.lastInteraction > 2500;
     if (idle && Math.abs(rover.speed) > 0.3) {
       // Vuelve detrás del rover por el camino más corto.
@@ -100,16 +102,18 @@ export class ChaseCamera {
     }
     this.computeDesired(rover);
     if (this.transition) {
-      const { start, duration, fromPosition, fromLook } = this.transition;
+      const { start, duration, fromPosition, fromLook, fromFov } = this.transition;
       const t = Math.min(1, (performance.now() - start) / duration);
       const k = t * t * t * (t * (t * 6 - 15) + 10); // arranque y llegada suaves
       this.position.lerpVectors(fromPosition, this.desired, k);
       this.look.lerpVectors(fromLook, this.lookDesired, k);
+      this.camera.fov = THREE.MathUtils.lerp(fromFov, DEFAULT_FOV, k);
+      this.camera.updateProjectionMatrix();
       if (t >= 1) this.transition = null;
     } else {
       this.position.lerp(this.desired, 1 - Math.exp(-dt * 5));
       this.look.lerp(this.lookDesired, 1 - Math.exp(-dt * 8));
     }
-    this.apply();
+    this.apply(floor);
   }
 }
