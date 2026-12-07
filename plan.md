@@ -66,8 +66,32 @@ Notas de ejecución:
 - **Ronda 2**: polvo más sutil y Deimos más redondeada; el error de Vite se repite.
 - **Ronda 3**: `vite.config.js` con las dependencias explícitas y servidor reiniciado limpio: sin errores.
 
+## Pedido 3 · Pantalla de bienvenida y menú ✔ completado
+
+### Paso 1 — Bienvenida
+- Es lo primero que aparece al abrir el proyecto: el título sobre el paisaje en vivo (la toma de la cresta, con el rover esperando) y «Presioná cualquier tecla para continuar» (también sirve un clic).
+- El paisaje se genera después de que la bienvenida ya se ve, y aparece de a poco detrás del título.
+
+### Paso 2 — Menú
+- Selector de mapa: «Mapa 1 · Marte · Cráter Jezero». La lista está en `src/maps.js`; con un solo mapa, las flechas quedan atenuadas.
+- Volumen: control en 0, deshabilitado, con la leyenda «Apagado» (sin sonido por ahora).
+- Botón «Iniciar simulación con rover». Si el rover todavía está cargando, la simulación arranca sola apenas esté listo.
+- Teclado: ↑ ↓ elegir, ← → cambiar de mapa, Enter iniciar. Mientras el menú está abierto, WASD no mueve el rover.
+
+### Paso 3 — Inicio de la simulación
+- La cámara viaja (1,8 s, con reloj real) desde la toma de la bienvenida hasta quedar detrás del rover; recién ahí se habilitan el manejo y las indicaciones en pantalla.
+
+### Paso 4 — Verificación (3 rondas)
+- `npm run check` recorre el flujo como lo haría una persona: captura de la bienvenida, una tecla, captura del menú (y lee el mapa, el volumen y el texto del botón), clic en «Iniciar simulación con rover», captura del inicio, manejo y captura final.
+- **Ronda 1**: el flujo completo funciona. Pendientes: el panel del menú no llegaba a verse en la captura (aparece con una transición y cada cuadro tarda) y el aviso de la bienvenida pisaba al rover. Un diagnóstico aparte confirmó que soltar W frena bien (6,2 m con 2 s de W, lo que da la física).
+- **Ronda 2**: menú a la izquierda y toma de la bienvenida más alejada; el check espera a que el panel termine de aparecer y avisa si la página se recarga.
+- **Ronda 3**: el aviso va debajo del subtítulo y el rover entra entero en cuadro. Sin errores.
+
+Notas de ejecución:
+- En la primera carga después de editar archivos, el servidor de Vite recarga la página y cancela una petición; el check lo muestra como aviso porque no es un error de la escena.
+
 ## Archivos clave
 - `package.json`, `vite.config.js`, `index.html`
-- `src/main.js` y los módulos de `src/` (paisaje, rover, huellas, cámara y teclado)
+- `src/main.js` y los módulos de `src/` (paisaje, rover, huellas, cámara, teclado, bienvenida y menú)
 - `public/models/perseverance.glb`, `public/draco/`
 - `scripts/check.mjs`
