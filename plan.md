@@ -90,8 +90,41 @@ Notas de ejecución:
 Notas de ejecución:
 - En la primera carga después de editar archivos, el servidor de Vite recarga la página y cancela una petición; el check lo muestra como aviso porque no es un error de la escena.
 
+## Pedido 4 · Mapa 2: la Luna ✔ completado
+
+### Paso 1 — Elegir el lugar
+- Valle Taurus-Littrow (20,19° N · 30,77° E), donde alunizó el Apolo 17 en diciembre de 1972: la última visita humana a la Luna y uno de los lugares donde anduvo el rover lunar de las misiones Apolo.
+- Rasgos reales: los macizos que encierran el valle (Sur, Norte, Colinas Esculpidas, Montaña Familia, Montaña del Oso), el valle abierto hacia el oeste con el escarpe Lee-Lincoln, el "manto claro", el Sol de la mañana de la primera caminata (16°) y la Tierra al oeste-suroeste.
+
+### Paso 2 — Mapas como "mundos"
+- Cada mapa arma su escena, suelo, cielo, luz, rocas, huellas y toma de la bienvenida (`src/worlds/`).
+- Compartido: la malla de suelo (`src/ground.js`), el Sol con sus sombras (`src/sun.js`: uno solo, así hay un único mapa de sombras en memoria), las rocas, las huellas, la cámara y el posprocesado.
+- Marte queda idéntico (verificado con las capturas).
+
+### Paso 3 — La Luna
+- Terreno: macizos redondeados, ondulaciones del valle, escarpe, cráteres en cinco escalas (de 700 m a 1 m, generados por celda con un hash: siempre los mismos), regolito irregular bajo las ruedas y la curvatura lunar.
+- Colores: basalto gris del valle, tierras altas más claras, manto claro y halos de eyecta en los cráteres frescos.
+- Cielo negro con estrellas, el Sol como disco nítido y la Tierra procedural iluminada por el Sol de la escena (con fase, atmósfera y luces de noche).
+- Luz dura: sombras nítidas y casi negras (solo las aclara el rebote del suelo) y resplandor solo para el Sol.
+- Rocas angulosas (caras planas) sobre los bordes de los cráteres frescos; huellas con menos relieve.
+
+### Paso 4 — Menú
+- «Mapa 2 · Luna · Valle Taurus-Littrow · Apolo 17» elegible con ← → o con las flechas. El fondo cambia a la Luna en vivo (se arma la primera vez que se elige) y el subtítulo dice «…explorando la Luna».
+- La simulación arranca en el mapa elegido.
+
+### Paso 5 — Verificación (3 rondas)
+- `npm run check` recorre todos los mapas del menú (una captura de cada vista previa) y maneja en el último; con `CHECK_MAP=1` maneja en Marte.
+- **Ronda 1**: Marte idéntico tras el cambio de estructura. La flecha → no cambiaba de mapa: al abrir el menú, el selector no recibía el foco (error del Pedido 3: las flechas del teclado no funcionaban hasta hacer clic). Corregido.
+- **Ronda 2**: la Luna completa. Ajustes: el rover blanco al sol «brillaba» (ahora el resplandor es solo para el Sol), sombras más nítidas, huellas con menos contraste, rocas angulosas, macizos con espolones.
+- **Ronda 3**: macizos más suaves, como los lunares reales. Sin errores.
+
+Notas de ejecución:
+- La Tierra está a 44° de altura (el valor típico ahí es ~54°; 44° entra en el rango de la libración) para que se vea en la toma del menú, y un poco agrandada (2,3° en vez de 1,9°).
+- three.js reutiliza el shader de dos materiales con el mismo código de `onBeforeCompile`: las huellas de cada mapa tienen su propia clave de caché.
+
 ## Archivos clave
 - `package.json`, `vite.config.js`, `index.html`
-- `src/main.js` y los módulos de `src/` (paisaje, rover, huellas, cámara, teclado, bienvenida y menú)
+- `src/main.js`, `src/worlds/` (un mundo por mapa) y los módulos de `src/` (paisajes, rover, huellas, cámara, teclado, bienvenida y menú)
+- `src/moon/` (terreno y cielo de la Luna)
 - `public/models/perseverance.glb`, `public/draco/`
 - `scripts/check.mjs`
